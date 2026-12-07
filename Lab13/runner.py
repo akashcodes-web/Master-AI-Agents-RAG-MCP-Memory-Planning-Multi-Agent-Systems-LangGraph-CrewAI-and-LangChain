@@ -1,0 +1,132 @@
+
+from openai import OpenAI
+from dotenv import load_dotenv
+import os
+import asyncio
+
+from mcp_manager import (
+    create_tool_registry,
+    close_servers
+)
+
+from planner import planner
+from executor import execute_action
+from loop import run_agent_loop
+
+
+# MCP Servers
+# Time Server remains unchanged
+# Weather Server replaced with Calculator Server
+
+servers = [
+    "time-mcp-server/server.py",
+    "calculator-mcp-server/server.py"
+]
+
+
+# Load environment variables
+load_dotenv()
+
+client = OpenAI(
+    base_url=os.getenv("BASE_URL"),
+    api_key=os.getenv("API_KEY")
+)
+
+
+def format_answer(state):
+
+    prompt = f"""
+The user asked:
+
+{state["user_request"]}
+
+Actions performed:
+
+{state["actions"]}
+
+Observations:
+
+{state["observations"]}
+
+Answer the user naturally.
+
+Do not mention internal planning.
+Do not mention state.
+Do not mention tools.
+"""
+
+    response = client.chat.completions.create(
+        model=os.getenv("MODEL"),
+        messages=[
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ]
+    )
+
+    return response.choices[0].message.content.strip()
+
+
+async def main():
+
+    clients = []
+
+    try:
+
+        # Connect to MCP servers
+        clients, tool_registry = await create_tool_registry(
+            servers
+        )
+
+        # Get available tools
+        tools = [
+            entry["tool"]
+            for entry in tool_registry.values()
+        ]
+
+        print()
+        print("Connected MCP Servers")
+        print("---------------------")
+
+        for server in servers:
+            print(server)
+
+        print()
+        print("Available Tools")
+        print("----------------")
+
+        for tool in tools:
+            print(tool.name)
+
+        # Get user request
+        user_request = input("\nUser : ")
+
+        # Run AI Agent
+        state = await run_agent_loop(
+            user_request,
+            planner,
+            execute_action,
+            format_answer,
+            tools,
+            tool_registry
+        )
+
+        print()
+        print("Final Answer:")
+        print(state["final_answer"])
+
+    except Exception as e:
+
+        print("\nError occurred:")
+        print(e)
+
+    finally:
+
+        # Close all MCP connections
+        if clients:
+            await close_servers(clients)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
